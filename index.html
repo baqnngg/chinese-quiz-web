@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>중국어 8~10과 한자 단어 트레이너 · AI 문제 생성</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-seal" lang="zh-Hans">汉</span>
+        <div>
+          <h1>중국어 8~10과 한자 트레이너</h1>
+          <p class="brand-sub">한자 집중 암기 · 원어민 음성(TTS) · Google Gemini AI 문제 생성</p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <div class="control-group">
+          <label for="lessonSelect">단원</label>
+          <select id="lessonSelect">
+            <option value="all">8~10과 전체</option>
+            <option value="8">제8과 · 시간과 일과</option>
+            <option value="9">제9과 · 위치와 길 묻기</option>
+            <option value="10">제10과 · 물건 사기와 가격</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="rateSelect">음성 속도</label>
+          <select id="rateSelect">
+            <option value="0.7">느리게 (0.7x)</option>
+            <option value="0.95" selected>보통 (0.95x)</option>
+            <option value="1.15">빠르게 (1.15x)</option>
+          </select>
+        </div>
+        <div class="progress-pill" id="progressPill">암기 0 / 0</div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabbar">
+    <div class="container tabbar-inner" role="tablist">
+      <button class="tab-btn active" data-tab="flashcards" role="tab">플래시카드</button>
+      <button class="tab-btn" data-tab="vocab" role="tab">전체 단어장</button>
+      <button class="tab-btn" data-tab="writing" role="tab">한자 쓰기</button>
+      <button class="tab-btn" data-tab="listening" role="tab">듣기 평가</button>
+      <button class="tab-btn" data-tab="quiz" role="tab">4지선다 퀴즈</button>
+      <button class="tab-btn" data-tab="dialogues" role="tab">회화·어법</button>
+      <button class="tab-btn tab-ai" data-tab="ai-quiz" role="tab">✨ Gemini AI 문제</button>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <!-- 1. 플래시카드 -->
+    <section id="tab-flashcards" class="panel active">
+      <div class="panel-header">
+        <div>
+          <h2>한자 플래시카드</h2>
+          <p class="muted">카드를 클릭하면 병음·뜻·예문이 나타납니다. 발음을 들으며 한자 모양을 익혀보세요.</p>
+        </div>
+        <div class="toolbar">
+          <label class="toggle-chip"><input type="checkbox" id="fcHidePinyin" /> 병음 숨기기</label>
+          <label class="toggle-chip"><input type="checkbox" id="fcOnlyUnlearned" /> 미암기만</label>
+          <button class="btn btn-outline" id="fcShuffleBtn">순서 섞기</button>
+        </div>
+      </div>
+
+      <div class="flashcard-stage">
+        <div class="flashcard" id="flashcard" tabindex="0">
+          <div class="fc-top">
+            <span class="badge" id="fcBadge">8과 · 필수</span>
+            <span class="fc-counter" id="fcCounter">1 / 30</span>
+          </div>
+          <div class="fc-hanzi" id="fcHanzi" lang="zh-Hans">现在</div>
+          <div class="fc-pinyin" id="fcPinyin">xiànzài</div>
+          <div class="fc-answer hidden" id="fcAnswer">
+            <div class="fc-meaning" id="fcMeaning">[명] 지금</div>
+            <div class="fc-example">
+              <div class="fc-ex-zh" id="fcExZh" lang="zh-Hans">现在几点？</div>
+              <div class="fc-ex-py" id="fcExPy">Xiànzài jǐ diǎn?</div>
+              <div class="fc-ex-ko" id="fcExKo">지금 몇 시입니까?</div>
+            </div>
+          </div>
+          <div class="fc-hint" id="fcHint">카드를 눌러 뜻과 예문 확인</div>
+        </div>
+
+        <div class="fc-actions">
+          <button class="btn btn-outline" id="fcPrevBtn">◀ 이전</button>
+          <button class="btn btn-primary" id="fcSpeakWordBtn">🔊 단어 듣기</button>
+          <button class="btn btn-secondary" id="fcSpeakExBtn">🔊 예문 듣기</button>
+          <button class="btn btn-success" id="fcToggleKnownBtn">✓ 외움 체크</button>
+          <button class="btn btn-outline" id="fcNextBtn">다음 ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 전체 단어장 -->
+    <section id="tab-vocab" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>전체 한자 단어장</h2>
+          <p class="muted">단어를 누르면 중국어 음성이 재생됩니다. 검색하거나 암기 상태를 관리하세요.</p>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="vocabSearch" class="input" placeholder="한자, 병음, 한국어 뜻 검색..." />
+          <label class="toggle-chip"><input type="checkbox" id="vocabHideMeaning" /> 뜻 가리기</label>
+        </div>
+      </div>
+      <div class="vocab-grid" id="vocabGrid"></div>
+    </section>
+
+    <!-- 3. 한자 쓰기 연습 -->
+    <section id="tab-writing" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>한자 쓰기 연습 (田字格)</h2>
+          <p class="muted">마우스나 손가락으로 직접 한자를 써보며 손으로 기억하세요.</p>
+        </div>
+        <div class="toolbar">
+          <label class="toggle-chip"><input type="checkbox" id="wrShowGuide" checked /> 가이드 한자 보기</label>
+          <button class="btn btn-outline" id="wrClearBtn">지우기</button>
+        </div>
+      </div>
+
+      <div class="writing-layout">
+        <div class="writing-sidebar">
+          <div class="writing-word-info">
+            <span class="badge" id="wrLessonBadge">8과</span>
+            <div class="wr-word-title" id="wrWordTitle" lang="zh-Hans">现在</div>
+            <div class="wr-word-py" id="wrWordPy">xiànzài</div>
+            <div class="wr-word-ko" id="wrWordKo">지금</div>
+            <button class="btn btn-primary btn-sm" id="wrSpeakBtn">🔊 발음 듣기</button>
+          </div>
+          <div class="char-selector" id="wrCharSelector"></div>
+          <div class="wr-nav">
+            <button class="btn btn-outline" id="wrPrevWordBtn">◀ 이전 단어</button>
+            <button class="btn btn-outline" id="wrNextWordBtn">다음 단어 ▶</button>
+          </div>
+        </div>
+
+        <div class="writing-canvas-wrap">
+          <div class="tianzige-stage">
+            <div class="tianzige-guide" id="wrGuideChar" lang="zh-Hans">现</div>
+            <canvas id="writingCanvas" width="360" height="360"></canvas>
+          </div>
+          <p class="muted center-text">가이드를 끄고 암기 쓰기 연습을 해보세요!</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 듣기 평가 -->
+    <section id="tab-listening" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>듣기 평가 (음성 → 한자)</h2>
+          <p class="muted">중국어 음성을 듣고 알맞은 한자를 고르거나 직접 입력하세요. (시험 듣기 평가 대비)</p>
+        </div>
+        <div class="toolbar">
+          <select id="listenModeSelect" class="input">
+            <option value="choice">4지선다 한자 고르기</option>
+            <option value="typing">한자 직접 받아쓰기</option>
+          </select>
+          <button class="btn btn-primary" id="listenStartBtn">새 문제 시작</button>
+        </div>
+      </div>
+
+      <div class="quiz-box" id="listeningBox">
+        <div class="quiz-meta">
+          <span id="listenProgress">1 / 10</span>
+          <span id="listenScore">정답 0</span>
+        </div>
+        <div class="listen-player">
+          <button class="btn btn-primary btn-lg" id="listenPlayBtn">🔊 중국어 음성 듣기</button>
+          <button class="btn btn-outline" id="listenHintBtn">병음 힌트 보기</button>
+        </div>
+        <div class="listen-hint hidden" id="listenHintText"></div>
+        <div id="listenChoiceArea" class="options-grid"></div>
+        <div id="listenTypingArea" class="typing-area hidden">
+          <input type="text" id="listenTypingInput" class="input input-lg" placeholder="들리는 중국어 한자를 입력하세요 (예: 现在)" />
+          <button class="btn btn-primary" id="listenSubmitTypingBtn">정답 확인</button>
+        </div>
+        <div class="feedback hidden" id="listenFeedback"></div>
+        <div class="quiz-footer">
+          <button class="btn btn-secondary hidden" id="listenNextBtn">다음 문제 ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 4지선다 퀴즈 -->
+    <section id="tab-quiz" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>4지선다 단어 퀴즈</h2>
+          <p class="muted">한자·병음·뜻을 빠르게 점검하고 틀린 단어는 오답 노트로 복습하세요.</p>
+        </div>
+        <div class="toolbar">
+          <select id="quizTypeSelect" class="input">
+            <option value="hanzi-to-ko">한자 → 한국어 뜻</option>
+            <option value="ko-to-hanzi">한국어 뜻 → 한자</option>
+            <option value="pinyin-to-hanzi">병음 → 한자</option>
+          </select>
+          <button class="btn btn-primary" id="quizStartBtn">퀴즈 시작 (10문제)</button>
+          <button class="btn btn-outline" id="quizWrongBtn">오답 복습 (0)</button>
+        </div>
+      </div>
+
+      <div class="quiz-box" id="quizBox">
+        <div class="quiz-meta">
+          <span id="quizProgress">1 / 10</span>
+          <span id="quizScore">정답 0</span>
+        </div>
+        <div class="quiz-prompt-wrap">
+          <div class="quiz-prompt" id="quizPrompt"></div>
+          <button class="btn btn-outline btn-sm" id="quizSpeakPromptBtn">🔊 발음</button>
+        </div>
+        <div class="options-grid" id="quizOptions"></div>
+        <div class="feedback hidden" id="quizFeedback"></div>
+        <div class="quiz-footer">
+          <button class="btn btn-secondary hidden" id="quizNextBtn">다음 문제 ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 회화·어법 -->
+    <section id="tab-dialogues" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>핵심 회화 & 어법</h2>
+          <p class="muted">각 문장을 눌러 원어민 발음을 듣고 따라 말해 보세요. (읽기·말하기 평가 대비)</p>
+        </div>
+        <div class="toolbar">
+          <label class="toggle-chip"><input type="checkbox" id="dlgHidePinyin" /> 병음 숨기기</label>
+          <label class="toggle-chip"><input type="checkbox" id="dlgHideKo" /> 해석 숨기기</label>
+        </div>
+      </div>
+      <div id="dialoguesContainer"></div>
+    </section>
+
+    <!-- 7. Google Gemini AI 문제 생성 -->
+    <section id="tab-ai-quiz" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>✨ Google Gemini AI 실전 문제 생성기</h2>
+          <p class="muted">Vercel 서버리스 API(<code>/api/generate-quiz</code>)를 통해 Google Gemini가 8~10과 범위의 새로운 시험 문제를 출제합니다.</p>
+        </div>
+      </div>
+
+      <div class="ai-config-card">
+        <div class="ai-form-grid">
+          <div class="form-field">
+            <label for="aiLessonScope">출제 단원</label>
+            <select id="aiLessonScope" class="input">
+              <option value="all">8~10과 전체</option>
+              <option value="8">제8과 (시간과 일과)</option>
+              <option value="9">제9과 (위치와 길 묻기)</option>
+              <option value="10">제10과 (물건 사기와 가격)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="aiQuizType">문제 유형</label>
+            <select id="aiQuizType" class="input">
+              <option value="mixed">종합 실전 (빈칸·뜻·회화 혼합)</option>
+              <option value="hanzi_meaning">한자 · 병음 · 뜻 집중</option>
+              <option value="fill_blank">문장 한자 빈칸 채우기</option>
+              <option value="dialogue">상황별 회화 응답</option>
+              <option value="listening_script">듣기 평가 대비 문제</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="aiDifficulty">난이도</label>
+            <select id="aiDifficulty" class="input">
+              <option value="easy">기초</option>
+              <option value="normal" selected>표준 (학교 시험)</option>
+              <option value="hard">실전 심화</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="aiCount">문항 수</label>
+            <select id="aiCount" class="input">
+              <option value="3">3문제</option>
+              <option value="5" selected>5문제</option>
+              <option value="8">8문제</option>
+              <option value="10">10문제</option>
+            </select>
+          </div>
+        </div>
+
+        <details class="api-key-details">
+          <summary>API 키 설정 (Vercel 환경변수 미등록 또는 로컬 테스트 시에만 입력)</summary>
+          <p class="muted small-text">
+            Vercel에 <code>GEMINI_API_KEY</code> 환경변수를 등록해 배포하면 아래 입력란은 비워두셔도 자동으로 연결됩니다.
+          </p>
+          <input type="password" id="customApiKey" class="input" placeholder="Google AI Studio Gemini API Key (선택 입력)" />
+        </details>
+
+        <div class="ai-submit-row">
+          <button class="btn btn-primary btn-lg" id="aiGenerateBtn">✨ AI 문제 생성하기</button>
+          <span class="muted" id="aiStatusText"></span>
+        </div>
+      </div>
+
+      <div id="aiQuizOutput" class="ai-quiz-output"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      중국어 8~10과 한자 단어 트레이너 · 브라우저 Web Speech API(zh-CN) & Google Gemini API 연동
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

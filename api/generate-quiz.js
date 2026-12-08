@@ -1,0 +1,124 @@
+// Vercel Serverless Function: Google Gemini API 연동 중국어 문제 생성기
+// 배포 후 Vercel Project Settings -> Environment Variables 에 GEMINI_API_KEY 를 등록하세요.
+
+export default async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    return res.status(200).end();
+  }
+
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method Not Allowed. Use POST." });
+  }
+
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+    const {
+      lessonScope = "all",
+      quizType = "mixed",
+      difficulty = "normal",
+      count = 5,
+      vocabList = [],
+      customApiKey = ""
+    } = body;
+
+    // Vercel 환경변수 우선 사용, 없을 때만 사용자가 입력한 테스트 키 사용
+    const apiKey = process.env.GEMINI_API_KEY || customApiKey;
+    if (!apiKey) {
+      return res.status(400).json({
+        error: "GEMINI_API_KEY가 설정되지 않았습니다. Vercel 환경변수에 GEMINI_API_KEY를 등록하거나 화면의 API 키 입력란에 Google AI Studio 키를 입력해 주세요."
+      });
+    }
+
+    const safeCount = Math.min(Math.max(Number(count) || 5, 3), 10);
+    const vocabSummary = Array.isArray(vocabList) && vocabList.length > 0
+      ? vocabList.map((v) => `${v.hanzi}(${v.pinyin}): ${v.meaning}`).join(", ")
+      : "现在, 点, 半, 上课, 起床, 图书馆, 银行, 请问, 在, 旁边, 附近, 超市, 公园, 怎么, 走, 一直, 往, 前, 远, 分钟, 到, 售货员, 要, 多少, 钱, 块, 太, 贵, 便宜, 苹果, 斤, 西瓜, 卖, 买, 两, 一共";
+
+    const typeMap = {
+      mixed: "빈칸 채우기, 한자·병음·뜻 매칭, 상황 대화 응답, 문장 배열을 골고루 섞은 실전 종합 문제",
+      hanzi_meaning: "중국어 한자(간체자)를 보고 올바른 한국어 뜻이나 병음을 고르는 문제",
+      fill_blank: "중국어 문장의 빈칸에 알맞은 한자 단어를 고르는 문제",
+      dialogue: "시간·길 묻기·물건 사기 상황 대화에 알맞은 중국어 응답을 고르는 문제",
+      listening_script: "듣기 평가 대비용 중국어 짧은 문장/대화를 듣고 내용을 파악하거나 알맞은 한자를 고르는 문제"
+    };
+
+    const diffMap = {
+      easy: "기초 (단어와 기본 문장 중심, 보기가 명확함)",
+      normal: "표준 (교재 8~10과 학교 시험 수준, 유사 한자/성조 함정 포함)",
+      hard: "실전 심화 (시간·방위·금액 표현 응용 및 문맥 추론 포함)"
+    };
+
+    const prompt = `당신은 한국인 학습자를 위한 중국어 시험 출제 전문가입니다.
+아래 교재 단어 범위(제8과 시간·일과, 제9과 위치·길 묻기, 제10과 물건 사기·가격) 안에서 정확히 ${safeCount}개의 객관식(4지선다) 중국어 학습 문제를 만들어 주세요.
+
+[출제 조건]
+- 단원 범위: ${lessonScope === "all" ? "8과, 9과, 10과 전체" : `제${lessonScope}과`}
+- 문제 유형: ${typeMap[quizType] || typeMap.mixed}
+- 난이도: ${diffMap[difficulty] || diffMap.normal}
+- 반드시 아래 단어 목록에 포함된 간체자와 표현을 중심으로 출제하세요:
+${vocabSummary}
+
+[출력 JSON 스키마]
+반드시 아래 형식의 순수 JSON 객체만 반환하세요:
+{
+  "title": "생성된 문제 세트 제목 (한국어)",
+  "questions": [
+    {
+      "id": 1,
+      "type": "문제 유형 태그 (예: 빈칸 채우기, 한자 뜻, 회화 응답, 듣기 대비)",
+      "questionKo": "한국어 문제 지시문",
+      "chinesePrompt": "문제에 제시되는 중국어 간체자 문장 또는 단어 (음성 재생용, 없으면 빈 문자열)",
+      "pinyin": "chinesePrompt의 정확한 성조 병음",
+      "options": ["보기1", "보기2", "보기3", "보기4"],
+      "answerIndex": 0,
+      "explanation": "정답 이유와 핵심 한자·어법 해설 (한국어 2문장 이내)"
+    }
+  ]
+}`;
+
+    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const geminiRes = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.7,
+          responseMimeType: "application/json"
+        }
+      })
+    });
+
+    if (!geminiRes.ok) {
+      const errText = await geminiRes.text();
+      return res.status(geminiRes.status).json({
+        error: `Google Gemini API 호출 실패 (${geminiRes.status})`,
+        details: errText.slice(0, 400)
+      });
+    }
+
+    const geminiJson = await geminiRes.json();
+    const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      return res.status(502).json({ error: "Gemini API 응답에서 문제 텍스트를 찾을 수 없습니다." });
+    }
+
+    const parsed = JSON.parse(rawText);
+    if (!parsed || !Array.isArray(parsed.questions)) {
+      return res.status(502).json({ error: "생성된 문제 형식이 올바르지 않습니다." });
+    }
+
+    return res.status(200).json(parsed);
+  } catch (err) {
+    return res.status(500).json({
+      error: "문제 생성 중 서버 오류가 발생했습니다.",
+      details: err?.message || String(err)
+    });
+  }
+}

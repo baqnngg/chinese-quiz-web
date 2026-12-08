@@ -1,15 +1,14 @@
 {
-  "name": "chinese-quiz-web",
-  "version": "0.1.0",
+  "name": "chinese-hanzi-trainer",
+  "version": "1.0.0",
   "private": true,
-  "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
+  "type": "module",
+  "description": "중국어 8~10과 한자 단어 학습 · 음성(TTS) · Google Gemini AI 문제 생성 웹앱 (Vercel 배포용)",
+  "engines": {
+    "node": ">=18.0.0"
   },
-  "dependencies": {
-    "next": "16.2.9",
-    "react": "19.2.4",
-    "react-dom": "19.2.4"
+  "scripts": {
+    "dev": "npx vercel dev",
+    "start": "npx serve ."
   }
 }
