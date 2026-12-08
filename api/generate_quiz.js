@@ -1,3 +1,6 @@
+// Vercel Serverless Function: Google Gemini API 연동 중국어 문제 생성기
+// 503(일시 과부하) / 429(요청 제한) / 404(모델 미지원) 발생 시 자동 재시도 및 모델 폴백 지원
+
 const FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
@@ -6,6 +9,13 @@ const FALLBACK_MODELS = [
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function cleanOptionText(text) {
+  return String(text || "")
+    .replace(/^\s*(?:[1-4]|[A-Da-d])[\.\)\-:]\s*/, "")
+    .replace(/^\s*[①②③④]\s*/, "")
+    .trim();
 }
 
 async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
@@ -20,7 +30,6 @@ async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
   for (const model of candidates) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    // 503 / 429 일시 오류는 같은 모델로 1회 재시도 후 다음 모델로 폴백
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await fetch(endpoint, {
         method: "POST",
@@ -42,18 +51,15 @@ async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
       lastStatus = res.status;
       lastErrorText = await res.text();
 
-      // 404는 해당 모델 미지원이므로 즉시 다음 모델로 넘어감
       if (res.status === 404) {
         break;
       }
 
-      // 503(과부하) 또는 429(속도 제한)이면 짧게 대기 후 1회 재시도
       if ((res.status === 503 || res.status === 429) && attempt === 0) {
         await sleep(1200);
         continue;
       }
 
-      // 401/403 등 인증 오류는 다른 모델로 바꿔도 동일하므로 즉시 중단
       if (res.status === 400 || res.status === 401 || res.status === 403) {
         return { errorStatus: lastStatus, errorText: lastErrorText };
       }
@@ -98,12 +104,12 @@ export default async function handler(req, res) {
 
     const safeCount = Math.min(Math.max(Number(count) || 5, 3), 10);
     const vocabSummary = Array.isArray(vocabList) && vocabList.length > 0
-      ? vocabList.map((v) => `${v.hanzi}(${v.pinyin}): ${v.meaning}`).join(", ")
+      ? vocabList.map((v) => `${v.hanzi}: ${v.meaning}`).join(", ")
       : "现在, 点, 半, 上课, 起床, 图书馆, 银行, 请问, 在, 旁边, 附近, 超市, 公园, 怎么, 走, 一直, 往, 前, 远, 分钟, 到, 售货员, 要, 多少, 钱, 块, 太, 贵, 便宜, 苹果, 斤, 西瓜, 卖, 买, 两, 一共";
 
     const typeMap = {
-      mixed: "빈칸 채우기, 한자·병음·뜻 매칭, 상황 대화 응답, 문장 배열을 골고루 섞은 실전 종합 문제",
-      hanzi_meaning: "중국어 한자(간체자)를 보고 올바른 한국어 뜻이나 병음을 고르는 문제",
+      mixed: "빈칸 채우기, 한자 뜻 매칭, 상황 대화 응답, 문장 이해를 골고루 섞은 실전 종합 문제",
+      hanzi_meaning: "중국어 한자(간체자)를 보고 올바른 한국어 뜻을 고르는 문제",
       fill_blank: "중국어 문장의 빈칸에 알맞은 한자 단어를 고르는 문제",
       dialogue: "시간·길 묻기·물건 사기 상황 대화에 알맞은 중국어 응답을 고르는 문제",
       listening_script: "듣기 평가 대비용 중국어 짧은 문장/대화를 듣고 내용을 파악하거나 알맞은 한자를 고르는 문제"
@@ -111,7 +117,7 @@ export default async function handler(req, res) {
 
     const diffMap = {
       easy: "기초 (단어와 기본 문장 중심, 보기가 명확함)",
-      normal: "표준 (교재 8~10과 학교 시험 수준, 유사 한자/성조 함정 포함)",
+      normal: "표준 (교재 8~10과 학교 시험 수준, 유사 한자 함정 포함)",
       hard: "실전 심화 (시간·방위·금액 표현 응용 및 문맥 추론 포함)"
     };
 
@@ -125,6 +131,11 @@ export default async function handler(req, res) {
 - 반드시 아래 단어 목록에 포함된 간체자와 표현을 중심으로 출제하세요:
 ${vocabSummary}
 
+[중요 규칙]
+1. 문제 지시문(questionKo), 중국어 지문(chinesePrompt), 보기(options)에는 **한어병음(pinyin)을 절대 넣지 마세요**. 오직 중국어 간체자와 한국어만 사용하세요.
+2. options 배열의 각 보기 앞에는 "1. ", "2. ", "A. ", "① " 같은 번호를 절대 붙이지 말고 순수 보기 텍스트만 넣으세요.
+3. questionKo나 chinesePrompt에 마크다운 기호(__, ** 등)를 사용하지 마세요.
+
 [출력 JSON 스키마]
 반드시 아래 형식의 순수 JSON 객체만 반환하세요:
 {
@@ -134,9 +145,8 @@ ${vocabSummary}
       "id": 1,
       "type": "문제 유형 태그 (예: 빈칸 채우기, 한자 뜻, 회화 응답, 듣기 대비)",
       "questionKo": "한국어 문제 지시문",
-      "chinesePrompt": "문제에 제시되는 중국어 간체자 문장 또는 단어 (음성 재생용, 없으면 빈 문자열)",
-      "pinyin": "chinesePrompt의 정확한 성조 병음",
-      "options": ["보기1", "보기2", "보기3", "보기4"],
+      "chinesePrompt": "문제에 제시되는 중국어 간체자 문장 또는 단어 (병음 제외, 없으면 빈 문자열)",
+      "options": ["보기 내용1", "보기 내용2", "보기 내용3", "보기 내용4"],
       "answerIndex": 0,
       "explanation": "정답 이유와 핵심 한자·어법 해설 (한국어 2문장 이내)"
     }
@@ -166,7 +176,23 @@ ${vocabSummary}
       return res.status(502).json({ error: "생성된 문제 형식이 올바르지 않습니다." });
     }
 
-    return res.status(200).json({ ...parsed, usedModel: result.usedModel });
+    // 병음 제거 및 보기 앞 중복 번호 정리
+    const sanitizedQuestions = parsed.questions.map((q, idx) => ({
+      id: q.id ?? idx + 1,
+      type: q.type || "실전 문제",
+      questionKo: String(q.questionKo || "").replace(/__|(\*\*)/g, ""),
+      chinesePrompt: String(q.chinesePrompt || "").replace(/__|(\*\*)/g, ""),
+      pinyin: "",
+      options: Array.isArray(q.options) ? q.options.map(cleanOptionText) : [],
+      answerIndex: Number.isInteger(q.answerIndex) ? q.answerIndex : 0,
+      explanation: String(q.explanation || "")
+    }));
+
+    return res.status(200).json({
+      title: parsed.title || "Gemini AI 맞춤 문제",
+      questions: sanitizedQuestions,
+      usedModel: result.usedModel
+    });
   } catch (err) {
     return res.status(500).json({
       error: "문제 생성 중 서버 오류가 발생했습니다.",

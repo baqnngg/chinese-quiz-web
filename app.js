@@ -605,6 +605,13 @@ document.getElementById("dlgHidePinyin").addEventListener("change", renderDialog
 document.getElementById("dlgHideKo").addEventListener("change", renderDialogues);
 
 // ===== 7. Google Gemini AI Quiz Generator (/api/generate-quiz) =====
+function stripLeadingNumber(text) {
+  return String(text || "")
+    .replace(/^\s*(?:[1-4]|[A-Da-d])[\.\)\-:]\s*/, "")
+    .replace(/^\s*[①②③④]\s*/, "")
+    .trim();
+}
+
 document.getElementById("aiGenerateBtn").addEventListener("click", async () => {
   const btn = document.getElementById("aiGenerateBtn");
   const statusEl = document.getElementById("aiStatusText");
@@ -633,7 +640,7 @@ document.getElementById("aiGenerateBtn").addEventListener("click", async () => {
         quizType,
         difficulty,
         count,
-        vocabList: targetVocab.map(({ hanzi, pinyin, meaning }) => ({ hanzi, pinyin, meaning })),
+        vocabList: targetVocab.map(({ hanzi, meaning }) => ({ hanzi, meaning })),
         customApiKey
       })
     });
@@ -672,7 +679,6 @@ function renderAiQuiz(data) {
       </div>
       <div style="font-weight:700;margin-bottom:6px;">${q.questionKo}</div>
       ${q.chinesePrompt ? `<div class="ai-q-zh" lang="zh-Hans">${q.chinesePrompt}</div>` : ""}
-      ${q.pinyin ? `<div class="ai-q-py">${q.pinyin}</div>` : ""}
       <div class="options-grid"></div>
       <div class="ai-exp hidden"></div>
     `;
@@ -686,9 +692,10 @@ function renderAiQuiz(data) {
     let answered = false;
 
     (q.options || []).forEach((optText, optIdx) => {
+      const cleanOpt = stripLeadingNumber(optText);
       const btn = document.createElement("button");
       btn.className = "option-btn";
-      btn.textContent = `${optIdx + 1}. ${optText}`;
+      btn.textContent = `${optIdx + 1}. ${cleanOpt}`;
       btn.addEventListener("click", () => {
         if (answered) return;
         answered = true;
