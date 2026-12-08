@@ -1,21 +1,27 @@
 // Vercel Serverless Function: Google Gemini API 연동 중국어 문제 생성기
-// 503(일시 과부하) / 429(요청 제한) / 404(모델 미지원) 발생 시 자동 재시도 및 모델 폴백 지원
+// Vercel 무료 플랜 타임아웃(10초)을 넘지 않도록 빠른 폴백 + 병음 제거 + 보기 번호 정리 포함
 
 const FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
-  "gemini-2.5-flash-lite"
+  "gemini-2.5-flash-lite",
+  "gemini-3.8-flash"
 ];
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function cleanOptionText(text) {
   return String(text || "")
     .replace(/^\s*(?:[1-4]|[A-Da-d])[\.\)\-:]\s*/, "")
     .replace(/^\s*[①②③④]\s*/, "")
     .trim();
+}
+
+async function fetchWithTimeout(url, options, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
@@ -30,18 +36,22 @@ async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
   for (const model of candidates) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.7,
-            responseMimeType: "application/json"
-          }
-        })
-      });
+    try {
+      const res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.7,
+              responseMimeType: "application/json"
+            }
+          })
+        },
+        7500
+      );
 
       if (res.ok) {
         const json = await res.json();
@@ -51,20 +61,14 @@ async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
       lastStatus = res.status;
       lastErrorText = await res.text();
 
-      if (res.status === 404) {
-        break;
-      }
-
-      if ((res.status === 503 || res.status === 429) && attempt === 0) {
-        await sleep(1200);
-        continue;
-      }
-
+      // 인증/권한/요청 형식 오류는 모델 변경으로 해결되지 않으므로 즉시 중단
       if (res.status === 400 || res.status === 401 || res.status === 403) {
         return { errorStatus: lastStatus, errorText: lastErrorText };
       }
-
-      break;
+      // 404 / 429 / 503 등은 즉시 다음 모델로 전환
+    } catch (err) {
+      lastStatus = 504;
+      lastErrorText = err?.name === "AbortError" ? `${model} 응답 시간 초과` : String(err?.message || err);
     }
   }
 
@@ -132,7 +136,7 @@ export default async function handler(req, res) {
 ${vocabSummary}
 
 [중요 규칙]
-1. 문제 지시문(questionKo), 중국어 지문(chinesePrompt), 보기(options)에는 **한어병음(pinyin)을 절대 넣지 마세요**. 오직 중국어 간체자와 한국어만 사용하세요.
+1. 문제 지시문(questionKo), 중국어 지문(chinesePrompt), 보기(options)에는 한어병음(pinyin)을 절대 넣지 마세요. 오직 중국어 간체자와 한국어만 사용하세요.
 2. options 배열의 각 보기 앞에는 "1. ", "2. ", "A. ", "① " 같은 번호를 절대 붙이지 말고 순수 보기 텍스트만 넣으세요.
 3. questionKo나 chinesePrompt에 마크다운 기호(__, ** 등)를 사용하지 마세요.
 
@@ -176,7 +180,6 @@ ${vocabSummary}
       return res.status(502).json({ error: "생성된 문제 형식이 올바르지 않습니다." });
     }
 
-    // 병음 제거 및 보기 앞 중복 번호 정리
     const sanitizedQuestions = parsed.questions.map((q, idx) => ({
       id: q.id ?? idx + 1,
       type: q.type || "실전 문제",
