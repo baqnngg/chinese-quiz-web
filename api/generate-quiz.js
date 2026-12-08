@@ -1,5 +1,69 @@
-// Vercel Serverless Function: Google Gemini API 연동 중국어 문제 생성기
-// 배포 후 Vercel Project Settings -> Environment Variables 에 GEMINI_API_KEY 를 등록하세요.
+const FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash-lite"
+];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGeminiWithFallback({ apiKey, prompt, preferredModel }) {
+  const candidates = [
+    ...(preferredModel ? [preferredModel.trim()] : []),
+    ...FALLBACK_MODELS
+  ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+
+  let lastStatus = 500;
+  let lastErrorText = "";
+
+  for (const model of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    // 503 / 429 일시 오류는 같은 모델로 1회 재시도 후 다음 모델로 폴백
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.7,
+            responseMimeType: "application/json"
+          }
+        })
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        return { json, usedModel: model };
+      }
+
+      lastStatus = res.status;
+      lastErrorText = await res.text();
+
+      // 404는 해당 모델 미지원이므로 즉시 다음 모델로 넘어감
+      if (res.status === 404) {
+        break;
+      }
+
+      // 503(과부하) 또는 429(속도 제한)이면 짧게 대기 후 1회 재시도
+      if ((res.status === 503 || res.status === 429) && attempt === 0) {
+        await sleep(1200);
+        continue;
+      }
+
+      // 401/403 등 인증 오류는 다른 모델로 바꿔도 동일하므로 즉시 중단
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        return { errorStatus: lastStatus, errorText: lastErrorText };
+      }
+
+      break;
+    }
+  }
+
+  return { errorStatus: lastStatus, errorText: lastErrorText };
+}
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -25,7 +89,6 @@ export default async function handler(req, res) {
       customApiKey = ""
     } = body;
 
-    // Vercel 환경변수 우선 사용, 없을 때만 사용자가 입력한 테스트 키 사용
     const apiKey = process.env.GEMINI_API_KEY || customApiKey;
     if (!apiKey) {
       return res.status(400).json({
@@ -80,31 +143,20 @@ ${vocabSummary}
   ]
 }`;
 
-    const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-    const geminiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          responseMimeType: "application/json"
-        }
-      })
+    const result = await callGeminiWithFallback({
+      apiKey,
+      prompt,
+      preferredModel: process.env.GEMINI_MODEL
     });
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      return res.status(geminiRes.status).json({
-        error: `Google Gemini API 호출 실패 (${geminiRes.status})`,
-        details: errText.slice(0, 400)
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({
+        error: `Google Gemini API 호출 실패 (${result.errorStatus})`,
+        details: (result.errorText || "").slice(0, 400)
       });
     }
 
-    const geminiJson = await geminiRes.json();
-    const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const rawText = result.json?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
       return res.status(502).json({ error: "Gemini API 응답에서 문제 텍스트를 찾을 수 없습니다." });
     }
@@ -114,7 +166,7 @@ ${vocabSummary}
       return res.status(502).json({ error: "생성된 문제 형식이 올바르지 않습니다." });
     }
 
-    return res.status(200).json(parsed);
+    return res.status(200).json({ ...parsed, usedModel: result.usedModel });
   } catch (err) {
     return res.status(500).json({
       error: "문제 생성 중 서버 오류가 발생했습니다.",
